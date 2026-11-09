@@ -156,6 +156,8 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
     var debounceTimer: Timer?
     var images: [URL: NSImage] = [:]
     var loading = Set<URL>()
+    /// Set once a choice is made, so hiding the panel (which resigns key) isn't read as a dismissal.
+    var finished = false
 
     let panel: KeyPanel
     let field = NSTextField()
@@ -399,12 +401,17 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
     }
 
     func choose(_ action: PickerAction) {
-        guard selected < tiles.count else { return }
+        guard selected < tiles.count, !finished else { return }
+        finished = true
         panel.orderOut(nil)
         onDone(PickerResult(tile: tiles[selected], action: action))
     }
 
-    func windowDidResignKey(_ notification: Notification) { onDone(nil) }   // clicked elsewhere
+    func windowDidResignKey(_ notification: Notification) {   // clicked elsewhere
+        guard !finished else { return }
+        finished = true
+        onDone(nil)
+    }
 }
 
 // MARK: - Entry point
