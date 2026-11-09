@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>com.phylyp.emoji-picker</string>
+	<key>connections</key>
+	<dict>
+		<key>HOTKEY</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>PANEL</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>IS-COPY</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>COPY</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>IS-PASTE</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>PASTE</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>KEYWORD</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>PANEL</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>PANEL</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>IS-PASTE</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+			<dict>
+				<key>destinationuid</key>
+				<string>IS-COPY</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>Filip</string>
+	<key>description</key>
+	<string>Offline emoji picker with search and frequently used emoji</string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>Emoji Picker</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>argumenttype</key>
+				<integer>1</integer>
+				<key>keyword</key>
+				<string>emoji</string>
+				<key>subtext</key>
+				<string>Search emoji · ↩ paste · ⌘↩ copy</string>
+				<key>text</key>
+				<string>Emoji Picker</string>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.keyword</string>
+			<key>uid</key>
+			<string>KEYWORD</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>action</key>
+				<integer>0</integer>
+				<key>argument</key>
+				<integer>0</integer>
+				<key>hotkey</key>
+				<integer>0</integer>
+				<key>hotmod</key>
+				<integer>0</integer>
+				<key>modsmode</key>
+				<integer>0</integer>
+				<key>relatedAppsMode</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.trigger.hotkey</string>
+			<key>uid</key>
+			<string>HOTKEY</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>concurrently</key>
+				<false/>
+				<key>escaping</key>
+				<integer>102</integer>
+				<key>script</key>
+				<string>./emoji-picker panel "$1"</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>PANEL</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>inputstring</key>
+				<string>{var:mode}</string>
+				<key>matchcasesensitive</key>
+				<true/>
+				<key>matchmode</key>
+				<integer>0</integer>
+				<key>matchstring</key>
+				<string>paste</string>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.utility.filter</string>
+			<key>uid</key>
+			<string>IS-PASTE</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>inputstring</key>
+				<string>{var:mode}</string>
+				<key>matchcasesensitive</key>
+				<true/>
+				<key>matchmode</key>
+				<integer>0</integer>
+				<key>matchstring</key>
+				<string>copy</string>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.utility.filter</string>
+			<key>uid</key>
+			<string>IS-COPY</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>autopaste</key>
+				<true/>
+				<key>clipboardtext</key>
+				<string>{query}</string>
+				<key>transient</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.output.clipboard</string>
+			<key>uid</key>
+			<string>PASTE</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>autopaste</key>
+				<false/>
+				<key>clipboardtext</key>
+				<string>{query}</string>
+				<key>transient</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.output.clipboard</string>
+			<key>uid</key>
+			<string>COPY</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string># Emoji Picker for Alfred
+
+An offline emoji picker in a compact native panel. Requires Alfred 5 with Powerpack. The helper is a single Swift binary built for this Mac's CPU; no Python, Node or network is needed to use it.
+
+## Install and use
+
+1. Open `dist/Emoji Picker.alfredworkflow` to import it into Alfred.
+2. Type `emoji` and press Return to open the picker, or `emoji heart` to open it already searching. For a direct shortcut, double-click the workflow's hotkey in Alfred Preferences and set one.
+3. Type to search by name, keyword, category or shortcode (`heart`, `cry`, `animals`, `dark skin`, `:joy:`). **⌘A** selects the query (then ⌫ clears it); ⌘C, ⌘V, ⌘X and ⌘Z work too.
+4. **Arrow keys** move the selection; the trackpad or mouse wheel only scrolls. **Return** (or a click) pastes into the app you came from, **⌘Return** (or ⌘-click) copies without pasting, **Esc** or clicking elsewhere closes.
+
+Paste needs Alfred's Accessibility permission (System Settings → Privacy &amp; Security → Accessibility).
+
+## The panel
+
+Alfred's Grid View can't outline the selected item, set its own height or scroll without moving the selection, so the workflow opens its own panel instead (`tools/PickerPanel.swift`, shared with GIF Search). It is 650 pt wide like the Alfred theme and shows 5 rows of 10. The selected tile has a 2 pt outline and a tint in your macOS accent colour, and it follows light and dark mode. The footer shows the selected emoji's name, shortcode and category.
+
+Your most used emoji (up to 16) sort first, and the footer labels them “Frequently used”. Counts live in Alfred's workflow data folder (`com.phylyp.emoji-picker/usage.json`); delete that file to reset. Searches never leave your Mac.
+
+## Search and shortcodes
+
+Search covers descriptive tags (`laugh` finds laughing faces), GitHub shortcodes (`:joy:`, `:rofl:`, `:thumbsup:`), CLDR names and local context aliases (`awkward`, `celebrate`, `sarcastic`). It's keyword search, not an AI that interprets sentences.
+
+The dataset is Unicode Emoji 17. A few glyphs are drawn by macOS itself, so newer emoji need a current macOS, and the 🫡 saluting face appears cut off on macOS 27 because the system font's glyph is clipped.
+
+## Preview without importing
+
+Open `preview.html` in a browser to try the search and labels with the same dataset. Its history is separate from Alfred's, and the native panel's look and paste have to be checked in Alfred.
+
+## Keep the catalogue current
+
+Run `python3 tools/update_data.py` to fetch the latest `emojibase-data` release, then `python3 tools/build.py` and import the updated package. `python3 tools/check.py` verifies search, ranking and the package; `python3 tools/benchmark.py` times catalogue load and search. The updater records the release and date in `emoji-picker/dataset.json`. Nothing updates silently.
+
+## Build
+
+`python3 tools/build.py` (or `python3 tools/build_all.py` for every workflow in this repo). Building needs Apple's Swift compiler (Command Line Tools). Debug aid: `PICKER_WINDOW_ID=1 ./emoji-picker panel` prints the panel's window number for `screencapture -l`.
+
+Emoji labels, tags, shortcodes and sequences come from `emojibase-data` 17.0.0 (MIT): https://github.com/milesj/emojibase. Its license is included in the workflow.
+</string>
+	<key>uidata</key>
+	<dict>
+		<key>COPY</key>
+		<dict>
+			<key>xpos</key>
+			<integer>690</integer>
+			<key>ypos</key>
+			<integer>170</integer>
+		</dict>
+		<key>HOTKEY</key>
+		<dict>
+			<key>note</key>
+			<string>Set a shortcut to open the picker directly</string>
+			<key>xpos</key>
+			<integer>30</integer>
+			<key>ypos</key>
+			<integer>30</integer>
+		</dict>
+		<key>IS-COPY</key>
+		<dict>
+			<key>xpos</key>
+			<integer>250</integer>
+			<key>ypos</key>
+			<integer>170</integer>
+		</dict>
+		<key>IS-PASTE</key>
+		<dict>
+			<key>xpos</key>
+			<integer>250</integer>
+			<key>ypos</key>
+			<integer>170</integer>
+		</dict>
+		<key>KEYWORD</key>
+		<dict>
+			<key>xpos</key>
+			<integer>30</integer>
+			<key>ypos</key>
+			<integer>30</integer>
+		</dict>
+		<key>PANEL</key>
+		<dict>
+			<key>xpos</key>
+			<integer>470</integer>
+			<key>ypos</key>
+			<integer>170</integer>
+		</dict>
+		<key>PASTE</key>
+		<dict>
+			<key>xpos</key>
+			<integer>690</integer>
+			<key>ypos</key>
+			<integer>170</integer>
+		</dict>
+	</dict>
+	<key>version</key>
+	<string>2.0.0</string>
+</dict>
+</plist>
