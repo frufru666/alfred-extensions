@@ -178,6 +178,108 @@ func stableHash(_ s: String) -> UInt32 {
     return h
 }
 
+// MARK: - Durations and times (shared by Timer and Focus)
+
+private let durationUnits: Set = ["h", "hr", "hrs", "hour", "hours", "m", "min", "mins", "minute", "minutes",
+                                  "s", "sec", "secs", "second", "seconds"]
+
+/// Reads a duration from the leading words: "1h", "30m", "1h30m", "90", "1:30" (m:ss), "5 min".
+/// Bare numbers are minutes. Returns the seconds and how many words it consumed.
+func parseDuration(_ words: [String]) -> (secs: Double, used: Int)? {
+    let lower = words.map { $0.lowercased() }
+    var total = 0.0, used = 0
+    let unitRe = try! NSRegularExpression(pattern: #"(\d+(?:[.,]\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins|minute|minutes|s|sec|secs|second|seconds)?"#)
+    while used < words.count {
+        let w = lower[used]
+        if w.contains(":") {
+            let p = w.split(separator: ":").compactMap { Double($0) }
+            guard p.count == w.split(separator: ":").count, p.count >= 2 else { break }
+            total += p.count == 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]
+            used += 1; continue
+        }
+        if used > 0, durationUnits.contains(w) { used += 1; continue }        // the unit of "5 min"
+        let ns = w as NSString
+        let matches = unitRe.matches(in: w, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty, matches.map({ $0.range.length }).reduce(0, +) == ns.length else { break }
+        for m in matches {
+            let v = Double(ns.substring(with: m.range(at: 1)).replacingOccurrences(of: ",", with: "."))!
+            var unit = m.range(at: 2).location != NSNotFound ? ns.substring(with: m.range(at: 2)) : ""
+            if unit.isEmpty, used + 1 < words.count { unit = lower[used + 1] }   // "5 min"
+            switch unit.first {
+            case "h": total += v * 3600
+            case "s": total += v
+            default: total += v * 60
+            }
+        }
+        used += 1
+    }
+    return total > 0 && used > 0 ? (total, used) : nil
+}
+
+/// The next occurrence of a clock time: "14:30", "9pm", "9:15am". Tomorrow if it has already passed today.
+func parseClockTime(_ token: String) -> Date? {
+    let t = token.lowercased()
+    let re = try! NSRegularExpression(pattern: #"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$"#)
+    guard let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) else { return nil }
+    let ns = t as NSString
+    var h = Int(ns.substring(with: m.range(at: 1)))!
+    let min = m.range(at: 2).location != NSNotFound ? Int(ns.substring(with: m.range(at: 2)))! : 0
+    if m.range(at: 3).location != NSNotFound {
+        let ap = ns.substring(with: m.range(at: 3))
+        if ap == "pm" && h < 12 { h += 12 }
+        if ap == "am" && h == 12 { h = 0 }
+    }
+    guard h < 24, min < 60 else { return nil }
+    let cal = Calendar.current
+    var target = cal.date(bySettingHour: h, minute: min, second: 0, of: Date())!
+    if target <= Date() { target = cal.date(byAdding: .day, value: 1, to: target)! }
+    return target
+}
+
+/// "1 h 30 min", "20 min", "45 s". Seconds only show for durations under an hour.
+func humanDuration(_ secs: Double) -> String {
+    let s = Int(secs.rounded()), h = s / 3600, m = s % 3600 / 60, sec = s % 60
+    var parts: [String] = []
+    if h > 0 { parts.append("\(h) h") }
+    if m > 0 { parts.append("\(m) min") }
+    if (sec > 0 && h == 0) || parts.isEmpty { parts.append("\(sec) s") }
+    return parts.joined(separator: " ")
+}
+
+/// Countdown clock: "4:05", "1:02:00".
+func clockDuration(_ secs: Double) -> String {
+    let s = max(0, Int(secs.rounded(.up)))
+    let h = s / 3600, m = s % 3600 / 60, sec = s % 60
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+}
+
+/// Locale short time, e.g. "14:30" or "2:30 PM".
+let shortTime: DateFormatter = { let f = DateFormatter(); f.dateStyle = .none; f.timeStyle = .short; return f }()
+
+extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
+
+/// Starts this helper again as `<binary> <args…>`, detached so it outlives the Alfred script that spawned it.
+func spawnDetached(_ args: [String]) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
+    p.arguments = [CommandLine.arguments[0]] + args
+    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+    try? p.run()
+}
+
+/// Calls one of this workflow's External Triggers. Times out instead of hanging on an Apple Events prompt.
+func runAlfredTrigger(_ trigger: String, argument: String) {
+    let esc = argument.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    let script = "tell application id \"com.runningwithcrayons.Alfred\" to run trigger \"\(trigger)\" in workflow \"\(bundleID)\" with argument \"\(esc)\""
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    p.arguments = ["-e", script]
+    try? p.run()
+    let deadline = Date().addingTimeInterval(20)
+    while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+    if p.isRunning { p.terminate() }
+}
+
 // MARK: - Formatting
 
 /// Human number: up to `digits` decimals, trailing zeros dropped, thin grouping.
