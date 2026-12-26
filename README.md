@@ -17,6 +17,8 @@ Alfred's Grid View can't outline the selected item, set its own height or scroll
 
 Your most used emoji (up to 16) sort first, and the footer labels them “Frequently used”. Counts live in Alfred's workflow data folder (`com.phylyp.emoji-picker/usage.json`); delete that file to reset. Searches never leave your Mac.
 
+After the first use, the picker stays running in the background (`emoji-picker serve`, about 100 MB of memory) so the panel opens almost at once and doesn't lose the first letters you type. The first open after a restart or an update starts it again, so that one is slower. It opens no network connections and quits by itself when the workflow is updated or removed. To stop it by hand, run `pkill -f 'emoji-picker serve'`.
+
 ## Search and shortcodes
 
 Search covers descriptive tags (`laugh` finds laughing faces), GitHub shortcodes (`:joy:`, `:rofl:`, `:thumbsup:`), CLDR names and local context aliases (`awkward`, `celebrate`, `sarcastic`). It's keyword search, not an AI that interprets sentences.

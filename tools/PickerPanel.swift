@@ -159,7 +159,7 @@ private final class TileItem: NSCollectionViewItem {
 
 private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDelegate, NSWindowDelegate {
     let o: PickerOptions
-    let onDone: (PickerResult?) -> Never
+    var onDone: (PickerResult?) -> Void
     var tiles: [PickerTile] = []
     var selected = 0
     var generation = 0
@@ -178,7 +178,7 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
     let empty = NSTextField(labelWithString: "")
     let tileSize: NSSize
 
-    init(_ o: PickerOptions, onDone: @escaping (PickerResult?) -> Never) {
+    init(_ o: PickerOptions, onDone: @escaping (PickerResult?) -> Void) {
         self.o = o
         self.onDone = onDone
         let inner = Metrics.width - Metrics.pad * 2
@@ -259,7 +259,16 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
         bg.addSubview(hint)
     }
 
-    func show() {
+    /// Resident picker, after closing: clears the query and refreshes the tiles, so the next show has nothing to load.
+    func prepare() {
+        panel.makeFirstResponder(nil)
+        field.stringValue = ""
+        runSearch(immediately: true)
+    }
+
+    /// `prepared`: the tiles for the current query are already loaded.
+    func show(prepared: Bool = false) {
+        finished = false
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main!
         let vf = screen.visibleFrame
@@ -267,7 +276,7 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
         field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.count, length: 0)
-        runSearch(immediately: true)
+        if !prepared { runSearch(immediately: true) }
         // Debug: PICKER_WINDOW_ID=1 prints the window number so `screencapture -l` can grab just the panel.
         if ProcessInfo.processInfo.environment["PICKER_WINDOW_ID"] != nil { FileHandle.standardError.write("window=\(panel.windowNumber)\n".data(using: .utf8)!) }
     }
@@ -444,7 +453,7 @@ private var activePicker: Picker?
 func runPicker(_ options: PickerOptions, onDone: @escaping (PickerResult?) -> Never) -> Never {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    let picker = Picker(options, onDone: onDone)
+    let picker = Picker(options) { onDone($0) }
     activePicker = picker
     // Not earlier: a window shown while the app is still launching activates it, nonactivating panel or not.
     NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: nil) { _ in picker.show() }
@@ -452,8 +461,105 @@ func runPicker(_ options: PickerOptions, onDone: @escaping (PickerResult?) -> Ne
     exit(0)
 }
 
-/// Prints Alfred's JSON for a Run Script output, so Filter utilities can route on {var:mode}.
-func alfredOutput(arg: String, mode: String) {
-    let obj = ["alfredworkflow": ["arg": arg, "variables": ["mode": mode]]]
-    FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: obj))
+/// Alfred's JSON for a Run Script output, so Filter utilities can route on {var:mode}.
+func alfredJSON(arg: String, mode: String) -> Data {
+    let obj: [String: Any] = ["alfredworkflow": ["arg": arg, "variables": ["mode": mode]] as [String: Any]]
+    return try! JSONSerialization.data(withJSONObject: obj)
+}
+func alfredOutput(arg: String, mode: String) { FileHandle.standardOutput.write(alfredJSON(arg: arg, mode: mode)) }
+
+// MARK: - Resident picker
+
+/// Starting a process and building the panel takes about 0.1 s, and keys typed meanwhile go to the app behind it.
+/// A resident copy of the helper keeps a ready panel instead; each Alfred run only asks it to show.
+/// Messages are JSON over CFMessagePort: request {query, stamp, time, reply: port name}, acknowledged with "ok",
+/// then the outcome (Alfred's JSON, or empty when dismissed) goes to the reply port.
+private struct PickerRequest: Codable { let query, stamp, reply: String; let time: Double }
+
+/// Changes when any of the files is replaced, so an updated workflow never talks to the old copy.
+private func fileStamp(_ files: [URL]) -> String {
+    files.map { f in
+        var s = stat()
+        return stat(f.path, &s) == 0 ? "\(s.st_ino).\(s.st_size).\(s.st_mtimespec.tv_sec)" : "missing"
+    }.joined(separator: "-")
+}
+
+private var portName: String {
+    bundleID + ".panel." + String(stableHash(FileManager.default.currentDirectoryPath + dataDir.path), radix: 16)
+}
+
+private var clientReply: Data?
+
+/// Asks the resident picker to show and waits for the outcome. Nil when there is none to ask (or it is outdated,
+/// in which case it quits): the caller shows the panel itself.
+func askResidentPicker(query: String, files: [URL]) -> Data? {
+    guard let server = CFMessagePortCreateRemote(nil, portName as CFString) else { return nil }
+    let replyName = portName + ".\(getpid())"
+    guard let local = CFMessagePortCreateLocal(nil, replyName as CFString, { _, _, data, _ in
+        clientReply = data as Data? ?? Data()
+        CFRunLoopStop(CFRunLoopGetMain())
+        return nil
+    }, nil, nil) else { return nil }
+    CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, local, 0), .commonModes)
+    let request = PickerRequest(query: query, stamp: fileStamp(files), reply: replyName, time: Date().timeIntervalSince1970)
+    var ack: Unmanaged<CFData>?
+    let status = CFMessagePortSendRequest(server, 0, try! JSONEncoder().encode(request) as CFData, 1, 1, CFRunLoopMode.defaultMode.rawValue, &ack)
+    guard status == kCFMessagePortSuccess, let ack = ack?.takeRetainedValue() as Data?, ack == Data("ok".utf8) else { return nil }
+    while clientReply == nil {
+        guard CFMessagePortIsValid(server) else { return Data() }      // it quit while the panel was open
+        CFRunLoopRunInMode(.defaultMode, 1, false)
+    }
+    return clientReply
+}
+
+private var residentHandler: ((PickerRequest) -> Bool)?
+
+/// Runs the resident picker. `output` turns a choice into what the waiting Alfred run prints.
+/// Quits when `files` change or disappear, or when another copy is already running.
+func servePicker(_ options: PickerOptions, files: [URL], output: @escaping (PickerResult) -> Data) -> Never {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let stamp = fileStamp(files)
+    // Without this App Nap may slow the hidden process down, which would bring the delay back.
+    let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Picker panel on standby")
+    let picker = Picker(options) { _ in }
+    activePicker = picker
+    var busy = false
+
+    func open(_ r: PickerRequest) {
+        if busy {                                                       // asked again while open: start over
+            picker.finish(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { open(r) }
+            return
+        }
+        busy = true
+        picker.onDone = { result in
+            if let port = CFMessagePortCreateRemote(nil, r.reply as CFString) {
+                CFMessagePortSendRequest(port, 0, (result.map(output) ?? Data()) as CFData, 1, 0, nil, nil)
+            }
+            busy = false
+            picker.prepare()
+        }
+        picker.field.stringValue = r.query
+        picker.show(prepared: r.query.isEmpty)
+    }
+    residentHandler = { r in
+        guard r.stamp == stamp else { DispatchQueue.main.async { exit(0) }; return false }
+        guard Date().timeIntervalSince1970 - r.time < 1 else { return false }   // its sender has given up
+        DispatchQueue.main.async { open(r) }
+        return true
+    }
+    NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: nil) { _ in
+        guard let port = CFMessagePortCreateLocal(nil, portName as CFString, { _, _, data, _ in
+            guard let data = data as Data?, let r = try? JSONDecoder().decode(PickerRequest.self, from: data) else { return nil }
+            return Unmanaged.passRetained(Data((residentHandler?(r) == true ? "ok" : "no").utf8) as CFData)
+        }, nil, nil) else { exit(0) }
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, port, 0), .commonModes)
+        picker.prepare()
+    }
+    let check = Timer(timeInterval: 600, repeats: true) { _ in if !busy && fileStamp(files) != stamp { exit(0) } }
+    check.tolerance = 60
+    RunLoop.main.add(check, forMode: .common)
+    withExtendedLifetime(activity) { app.run() }
+    exit(0)
 }

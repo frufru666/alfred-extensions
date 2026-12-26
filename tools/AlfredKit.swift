@@ -178,6 +178,15 @@ func stableHash(_ s: String) -> UInt32 {
     return h
 }
 
+/// Starts this helper again as `<binary> <args…>`, detached so it outlives the Alfred script that spawned it.
+func spawnDetached(_ args: [String]) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
+    p.arguments = [CommandLine.arguments[0]] + args
+    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+    try? p.run()
+}
+
 // MARK: - Formatting
 
 /// Human number: up to `digits` decimals, trailing zeros dropped, thin grouping.

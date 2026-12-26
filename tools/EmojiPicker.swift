@@ -1,5 +1,6 @@
 // Emoji Picker: native panel (PickerPanel.swift) over the bundled emoji catalogue.
 //   emoji-picker panel "<initial query>"   show the picker; prints Alfred JSON {arg, mode: paste|copy}
+//   emoji-picker serve                     stay resident with the panel ready (started by `panel` itself)
 //   emoji-picker search "<query>"          JSON list of matches in ranking order (used by tools/check.py)
 //   emoji-picker record "<emoji>"          count a use (also done by the panel)
 import AppKit
@@ -45,9 +46,18 @@ func ranked(_ entries: [Emoji], usage: [String: Usage], query: String) -> [Emoji
     }.map(\.element)
 }
 
+/// Replacing either one (an updated workflow) retires the resident picker.
+let residentFiles = [root.appendingPathComponent("emoji-picker"), root.appendingPathComponent("emoji.json")]
+
 func run() throws {
+    let command = args.first ?? "panel"
+    // Before anything is loaded: with a resident picker this process only relays the request.
+    if command == "panel", let reply = askResidentPicker(query: args.count > 1 ? args[1] : "", files: residentFiles) {
+        FileHandle.standardOutput.write(reply)
+        return
+    }
     let entries = try JSONDecoder().decode([Emoji].self, from: Data(contentsOf: root.appendingPathComponent("emoji.json")))
-    switch args.first ?? "panel" {
+    switch command {
     case "record":
         guard args.count > 1 else { throw NSError(domain: "Missing emoji", code: 1) }
         try record(args[1], in: entries)
@@ -60,25 +70,29 @@ func run() throws {
         }
         FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: list))
 
-    default: // panel
-        let usage = loadUsage()
+    default: // panel, serve
         let o = PickerOptions()
         o.columns = 10
         o.visibleRows = 5
         o.placeholder = "Search emoji"
-        o.initialQuery = args.count > 1 ? args[1] : ""
+        o.initialQuery = command == "panel" && args.count > 1 ? args[1] : ""
         o.hint = "↩ paste · ⌘↩ copy · esc close"
-        let frequent = Set(ranked(entries, usage: usage, query: "").filter { usage[$0.emoji] != nil }.prefix(16).map(\.id))
         o.search = { query, done in
+            let usage = loadUsage()             // read each time: a resident picker outlives many choices
+            let frequent = Set(usage.keys.sorted { (usage[$0]!.count, usage[$0]!.last) > (usage[$1]!.count, usage[$1]!.last) }.prefix(16))
             done(ranked(entries, usage: usage, query: query).map { e in
-                PickerTile(id: e.id, title: e.name, subtitle: "\(e.shortcode) · \(frequent.contains(e.id) ? "Frequently used" : e.category)",
+                PickerTile(id: e.id, title: e.name, subtitle: "\(e.shortcode) · \(frequent.contains(e.emoji) ? "Frequently used" : e.category)",
                            glyph: e.emoji, payload: e.emoji)
             }, nil)
         }
-        runPicker(o) { result in
-            guard let r = result else { exit(0) }
+        let output = { (r: PickerResult) -> Data in
             try? record(r.tile.payload, in: entries)
-            alfredOutput(arg: r.tile.payload, mode: r.action == .copy ? "copy" : "paste")
+            return alfredJSON(arg: r.tile.payload, mode: r.action == .copy ? "copy" : "paste")
+        }
+        if command == "serve" { servePicker(o, files: residentFiles, output: output) }
+        runPicker(o) { result in
+            if let r = result { FileHandle.standardOutput.write(output(r)) }
+            spawnDetached(["serve"])            // ready for next time
             exit(0)
         }
     }
