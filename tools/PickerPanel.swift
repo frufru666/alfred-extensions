@@ -55,6 +55,16 @@ private func roundedMask(radius: CGFloat) -> NSImage {
     return img
 }
 
+/// Always overlay scrollers: with a mouse connected macOS switches to classic ones, which take width from the
+/// grid, drop it a column and make ↑/↓ land one tile off.
+private final class OverlayScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
+}
+
+/// Takes the keyboard without activating this helper, so the app the user came from stays frontmost for the paste.
 private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -162,7 +172,7 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
     let panel: KeyPanel
     let field = NSTextField()
     let collection = NSCollectionView()
-    let scroll = NSScrollView()
+    let scroll = OverlayScrollView()
     let footer = NSTextField(labelWithString: "")
     let hint = NSTextField(labelWithString: "")
     let empty = NSTextField(labelWithString: "")
@@ -177,7 +187,7 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
         let gridH = CGFloat(o.visibleRows) * tileSize.height + CGFloat(o.visibleRows - 1) * Metrics.gap
         let height = Metrics.pad + Metrics.field + Metrics.gap + gridH + Metrics.gap + Metrics.footer + Metrics.pad
         panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: Metrics.width, height: height),
-                         styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
+                         styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
         super.init()
         build(gridHeight: gridH, height: height)
     }
@@ -187,6 +197,7 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.level = .modalPanel
+        panel.hidesOnDeactivate = false          // the helper is never active
         panel.delegate = self
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -253,7 +264,6 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main!
         let vf = screen.visibleFrame
         panel.setFrameTopLeftPoint(NSPoint(x: vf.midX - Metrics.width / 2, y: vf.maxY - vf.height * 0.18))
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
         field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.count, length: 0)
@@ -355,6 +365,15 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
         updateFooter()
     }
 
+    /// Moves by whole rows, keeping the column. Stays put at the top and bottom edges; a shorter last row selects its last tile.
+    func moveRows(_ delta: Int) {
+        guard !tiles.isEmpty else { return }
+        let row = selected / o.columns, lastRow = (tiles.count - 1) / o.columns
+        let target = max(0, min(row + delta, lastRow))
+        guard target != row else { return }
+        select(target * o.columns + selected % o.columns)
+    }
+
     /// Scrolls just enough to show the selected tile; never moves the selection.
     func reveal(_ index: Int) {
         let frame = collection.frameForItem(at: index)
@@ -387,30 +406,33 @@ private final class Picker: NSObject, NSCollectionViewDataSource, NSTextFieldDel
         switch sel {
         case #selector(NSResponder.moveLeft(_:)): select(selected - 1)
         case #selector(NSResponder.moveRight(_:)): select(selected + 1)
-        case #selector(NSResponder.moveUp(_:)): select(selected - o.columns)
-        case #selector(NSResponder.moveDown(_:)): select(selected + o.columns)
-        case #selector(NSResponder.pageUp(_:)), #selector(NSResponder.scrollPageUp(_:)): select(selected - o.columns * o.visibleRows)
-        case #selector(NSResponder.pageDown(_:)), #selector(NSResponder.scrollPageDown(_:)): select(selected + o.columns * o.visibleRows)
+        case #selector(NSResponder.moveUp(_:)): moveRows(-1)
+        case #selector(NSResponder.moveDown(_:)): moveRows(1)
+        case #selector(NSResponder.pageUp(_:)), #selector(NSResponder.scrollPageUp(_:)): moveRows(-o.visibleRows)
+        case #selector(NSResponder.pageDown(_:)), #selector(NSResponder.scrollPageDown(_:)): moveRows(o.visibleRows)
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), #selector(NSResponder.insertLineBreak(_:)), noopSelector:
             if sel == noopSelector && NSApp.currentEvent?.keyCode != 36 && NSApp.currentEvent?.keyCode != 76 { return false }
             choose(flags.contains(.command) ? .copy : flags.contains(.option) ? .alt : .paste)
-        case #selector(NSResponder.cancelOperation(_:)): onDone(nil)
+        case #selector(NSResponder.cancelOperation(_:)): finish(nil)
         default: return false
         }
         return true
     }
 
     func choose(_ action: PickerAction) {
-        guard selected < tiles.count, !finished else { return }
-        finished = true
-        panel.orderOut(nil)
-        onDone(PickerResult(tile: tiles[selected], action: action))
+        guard selected < tiles.count else { return }
+        finish(PickerResult(tile: tiles[selected], action: action))
     }
 
-    func windowDidResignKey(_ notification: Notification) {   // clicked elsewhere
+    func windowDidResignKey(_ notification: Notification) { finish(nil) }   // clicked elsewhere
+
+    func finish(_ result: PickerResult?) {
         guard !finished else { return }
         finished = true
-        onDone(nil)
+        panel.orderOut(nil)
+        // Keep the run loop going while the keyboard returns to the frontmost app, so Alfred's paste lands there.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        onDone(result)
     }
 }
 
@@ -422,15 +444,10 @@ private var activePicker: Picker?
 func runPicker(_ options: PickerOptions, onDone: @escaping (PickerResult?) -> Never) -> Never {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    let previous = NSWorkspace.shared.frontmostApplication
-    let picker = Picker(options) { result in
-        // Hand focus back so Alfred's paste lands in the app the user came from.
-        previous?.activate(options: [])
-        Thread.sleep(forTimeInterval: 0.12)
-        onDone(result)
-    }
+    let picker = Picker(options, onDone: onDone)
     activePicker = picker
-    DispatchQueue.main.async { picker.show() }
+    // Not earlier: a window shown while the app is still launching activates it, nonactivating panel or not.
+    NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: nil) { _ in picker.show() }
     app.run()
     exit(0)
 }
